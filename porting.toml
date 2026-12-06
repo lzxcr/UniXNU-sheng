@@ -22,7 +22,7 @@ next_action = ["Compare the effective status output whenever a profile, source o
 [[area.evidence]]
 kind = "source"
 reference = ".github/workflows/macos-lab.yml"
-result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the configured recipient before uploading. A push can start the image job only on the 512 GB build branch of the configured fork and with the [build-macos] commit marker."
+result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the configured recipient before uploading. A push can start the image job only on the 512 GB build branch of the configured fork and with the [build-macos] commit marker. The workflow reports configuration, dependency fetching and install preparation as separate steps. A clean Wi-Fi dependency checkout fetches the locked FreeBSD revision directly."
 
 [[area.evidence]]
 kind = "source"
@@ -1042,7 +1042,7 @@ next_action = ["Attach artifact paths and exact source revisions to the next ima
 [[area.evidence]]
 kind = "source"
 reference = ".github/workflows/macos-lab.yml"
-result = "The 512 GB lab exports an encrypted installation archive and a separately encrypted zstd root image in one Actions artifact. The archive pairs Data and boot inputs with the root manifest."
+result = "The 512 GB lab exports an encrypted installation archive and a separately encrypted zstd root image in one Actions artifact. The archive pairs Data and boot inputs with the root manifest. The FreeBSD source fetch was tested on a clean directory at 95719d8a895bf8170851e9844d9b4092b1d2b6fe and returned the locked checkout on retry."
 
 [[area.evidence]]
 kind = "source"
