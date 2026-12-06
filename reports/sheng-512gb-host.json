@@ -1,0 +1,34 @@
+{
+  "device": "sheng",
+  "date": "2026-12-06",
+  "core_revision": "f383c9fad229bee0e9b2161fd05c6eaf78bc858e",
+  "board_base_revision": "1dea4c6533b7d178e31292dac2dd1970ceebf487",
+  "firmware": {
+    "base_revision": "e0dcc1144a02979a356271fa620bddb945475460",
+    "local_changes": "Opt-in LUN 0 read-only Block I/O probe on the inherited ABL link.",
+    "defines": {
+      "SHENG_UFS_ESP_PROBE": "1",
+      "SHENG_VENDOR_HW": "0",
+      "SHENG_BOOT_GUARD": "0",
+      "ENABLE_SECUREBOOT": "0"
+    },
+    "toolchain": "LLVM 22.1.8",
+    "fd_sha256": "d75b944cae3db5979411109ff8f4b7e6051899c26f28abdfba59ef6e8cbd27e0",
+    "boot_img_sha256": "89596dc78bc40e31938c643f1f0b9f528cc648494599f7de46f0a49a2bd56816",
+    "boot_img_bytes": 790528,
+    "ramdisk_bytes": 0,
+    "device_boot_tested": false
+  },
+  "macos_storage": {
+    "profile": "macos-27.3-26C5035r",
+    "userdata_first_lba": 132745472,
+    "userdata_last_lba": 257745663,
+    "sector_bytes": 4096,
+    "userdata_bytes": 512000786432,
+    "data_seed_gib": 450,
+    "physical_tail_reserve_bytes": 1048576,
+    "root_layout_check": "Production RootLayout.h accepts the measured primary GPT and a synthetic version 2 root header containing three windows and three .vroot objects.",
+    "macos_image_built": false,
+    "macos_image_written": false
+  }
+}

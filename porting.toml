@@ -21,6 +21,11 @@ next_action = ["Compare the effective status output whenever a profile, source o
 
 [[area.evidence]]
 kind = "source"
+reference = ".github/workflows/macos-lab.yml"
+result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the recipient in .github/workflows/macos-lab-recipient.txt before uploading."
+
+[[area.evidence]]
+kind = "source"
 reference = "board.toml"
 result = "Implementation and configuration described in this section"
 
@@ -135,6 +140,13 @@ limits = ["Boot-image assembly requires the selected firmware DTB and proprietar
 next_action = ["Capture firmware revision and memory reservations with the next image verification."]
 
 [[area.evidence]]
+kind = "host"
+reference = "reports/sheng-512gb-host.json"
+command = "build -p Platforms/Xiaomi/shengPkg/sheng.dsc -a AARCH64 -b DEBUG -t CLANGPDB -D SHENG_UFS_ESP_PROBE=1 -D SHENG_BOOT_GUARD=0 -D ENABLE_SECUREBOOT=0; ./unixnu bootimg --os macos-27 --ramdisk none"
+revision = "e0dcc1144a02979a356271fa620bddb945475460"
+result = "The opt-in read-only UFS LUN 0 probe builds and packages on the host with the firmware base revision and local probe changes. The firmware volume, appended DTB and empty ramdisk round-trip. Internal FAT discovery and Linux handoff require a device boot test."
+
+[[area.evidence]]
 kind = "device"
 reference = "https://github.com/rponeawa/UniXNU-sheng/blob/9dc8a4143932caaade50c02cfe1323b5f9fa1965/reports/sheng-early-watchdog.json"
 command = "python3 scripts/prepare-sheng-watchdog-probe.py known-boot.img watchdog-probe.img --uefi ../uefi-sheng --fd SILICIUM_UEFI.fd --dtb sheng.dtb; fastboot -s SERIAL boot watchdog-probe.img"
@@ -235,6 +247,13 @@ findings = ["SourceStorage registers the macOS platform power callback before st
 completion = ["Host: register, clock, link and SMMU facts match the board inventory.", "Reads: SCSI capacity, GPT and known blocks are correct; OS/SystemOS windows stay within userdata.", "Root: the configured volume mounts and launchd starts. Persistence: writes survive reboot within the allocated Data region."]
 limits = ["The SoC DTSI exports host and PHY ranges. GCC and UFS SMMU handling currently use constants and operations in ShengUfs.", "The root transport uses a polled request slot. Its firmware adoption path requires a usable existing request list.", "23F84 now has deferred source storage registration, original IOStorageFamily/APFS loading, signed policy sidecar handoff and build selection. These latest changes have not been built or run: the user explicitly stopped testing. Runtime class/interface compatibility, root mount and persistence remain unqualified. See reports/ipados26-source-storage-runtime.json.", "The macOS Data template has 19 entries with the restricted flag (Library/StagedExtensions, private/var/db/oah and others). With System Integrity Protection enabled on the build Mac no process may set that flag, so make-macos-data-seed.py copies them without it and fails on any other copy error; on the device those Data directories are not SIP-protected."]
 next_action = ["Record clock/PHY/reset initialization ownership and the SMMU stream before adapting this driver to another board."]
+
+[[area.evidence]]
+kind = "host"
+reference = "reports/sheng-512gb-host.json"
+command = "Compile and run a C++ fixture using drivers/ShengUfs/RootLayout.h, the measured primary GPT sectors, and a synthetic SHNGROOT header."
+revision = "8f7ea0f20edef952a62233275c2e1ac659f281e2"
+result = "The resolver accepts the measured 4 KiB LUN 0 GPT and finds userdata at LBAs 132745472 through 257745663. The macOS override selects this geometry and a 450 GiB Data seed. Full image construction and hardware verification are pending."
 
 [[area.evidence]]
 kind = "source"
@@ -760,6 +779,11 @@ limits = ["Sustained transfers and app installation have not run.", "One cable o
 next_action = ["Run a sustained transfer and an app installation.", "Test the reverse cable orientation on USB 3.", "Verify peripheral enumeration in host mode."]
 
 [[area.evidence]]
+kind = "source"
+reference = "board.toml"
+result = "The macOS 512 GB profile keeps usb=1 in the existing XNU boot arguments. The generated boot.img is packaged separately for Xiaomi ABL over USB Fastboot."
+
+[[area.evidence]]
 kind = "device"
 reference = "https://github.com/UniXNU/QcomDwc3/blob/e4efe95c903a737e0f5955e5b50a8fb4d2a7d718/README.md"
 command = "fastboot boot boot.img"
@@ -1014,6 +1038,11 @@ findings = ["The selected --icon-path capture requests the chosen IconServices t
 completion = ["Kernel and prelink succeed, payload contains all declared inputs, and the boot image matches the bootloader format and size limit."]
 limits = ["Device logging confirms the reference/import repair passed corecrypto initialization and reached the native legacy-display constructor. The next failure exposed unrelocated absolute adapter branches. Hardware verifies the branch repair and vnode descriptor repair through OS/SystemCryptex mounting. The final collection still reports two unresolved data references and 24 trap references; later boot validation must be recorded separately.", "Image output depends on the selected ABI audits, firmware and volume policy inputs."]
 next_action = ["Attach artifact paths and exact source revisions to the next image build record."]
+
+[[area.evidence]]
+kind = "source"
+reference = ".github/workflows/macos-lab.yml"
+result = "The 512 GB lab exports an encrypted installation archive and a separately encrypted zstd root image in one Actions artifact. The archive pairs Data and boot inputs with the root manifest."
 
 [[area.evidence]]
 kind = "source"

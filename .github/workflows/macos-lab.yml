@@ -6,7 +6,7 @@ on:
       core_ref:
         description: UniXNU core branch or commit
         type: string
-        default: main
+        default: f383c9fad229bee0e9b2161fd05c6eaf78bc858e
       root_storage:
         description: Build the userdata root image
         type: boolean
@@ -42,9 +42,9 @@ jobs:
       UNIXNU_IPSW_JOBS: 16
       HOMEBREW_NO_AUTO_UPDATE: 1
       GITHUB_TOKEN: ${{ github.token }}
-      UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-      UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
     steps:
+      - name: Check available build storage
+        run: df -h .
       - name: Check out device sources
         uses: actions/checkout@v4
         with:
@@ -71,8 +71,8 @@ jobs:
         id: build-cache
         uses: actions/cache/restore@v4
         with:
-          key: sheng-macos27-build-v1-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: sheng-macos27-build-v1-${{ runner.os }}-
+          key: sheng-macos27-build-512gb-front-v1-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: sheng-macos27-build-512gb-front-v1-${{ runner.os }}-
           path: |
             UniXNU/out/feeds
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
@@ -80,7 +80,6 @@ jobs:
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
             device/drivers/Ath12kWifi/deps
             device/.cache/firmware
       - name: Refresh pinned translator checkout
@@ -102,7 +101,7 @@ jobs:
           PYTHON
       - name: Install build tools
         run: |
-          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
+          brew install age dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
           {
             echo "$HOME/.cargo/bin"
             echo "/opt/homebrew/opt/bison/bin"
@@ -142,6 +141,31 @@ jobs:
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/fakeroot
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/xnu
+      - name: Prepare installation credentials
+        env:
+          PLATFORM_SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, secrets
+          from pathlib import Path
+          seed = os.environ['PLATFORM_SEED'] or f'{secrets.randbelow(0xffffffff) + 1:08x}'
+          password = os.environ['LAB_PASSWORD'] or secrets.token_urlsafe(24)
+          if not re.fullmatch(r'[0-9a-fA-F]{1,16}', seed) or int(seed, 16) == 0:
+              raise SystemExit('UNIXNU_UNIQUE_CHIP_ID must be a nonzero hexadecimal seed')
+          if any(char in password for char in '\x00\n\r'):
+              raise SystemExit('UNIXNU_LAB_PASSWORD contains an unsupported control character')
+          print(f'::add-mask::{seed}')
+          print(f'::add-mask::{password.replace("%", "%25")}')
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write(f'UNIXNU_UNIQUE_CHIP_ID={seed}\nUNIXNU_LAB_PASSWORD={password}\n')
+          os.umask(0o077)
+          staging = Path(os.environ['RUNNER_TEMP']) / 'sheng-macos-install'
+          staging.mkdir()
+          (staging / 'installation.json').write_text(json.dumps({
+              'platform_seed': seed, 'username': 'unixnu', 'password': password
+          }) + '\n')
+          PY
       - name: Prepare installation
         working-directory: UniXNU
         run: |
@@ -181,22 +205,27 @@ jobs:
               objects += ['--object', f'{name}.vroot={ctx.tree}/build/verified-root-{name}/hashes.bin']
           subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
           PY
-      - name: Stage device artifacts
+      - name: Encrypt device artifacts for the builder
         env:
           BUILD_ROOT_STORAGE: ${{ inputs.root_storage }}
         run: |
+          set -o pipefail
           mkdir artifacts
+          staging="$RUNNER_TEMP/sheng-macos-install"
+          recipient=device/.github/workflows/macos-lab-recipient.txt
           target=UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
-          cp "$target/boot/boot.img" "$target/payload/payload.img" "$target/kernel/kernel.macho" "$target/package.manifest.json" artifacts/
-          cp "$target/runtime/data.dbr" artifacts/
-          cp "$target/tree/build/prime-list.txt" "$target/tree/build/prime-list.json" artifacts/
+          cp "$target/boot/boot.img" "$target/payload/payload.img" "$target/kernel/kernel.macho" "$target/package.manifest.json" "$staging/"
+          cp "$target/runtime/data.dbr" "$staging/"
+          cp "$target/tree/build/prime-list.txt" "$target/tree/build/prime-list.json" "$staging/"
           if [ "$BUILD_ROOT_STORAGE" = true ]; then
-            cp "$target/userdata/userdata-root.json" artifacts/
-            zstd -T0 -3 --sparse "$target/userdata/userdata-root.img" -o artifacts/userdata-root.img.zst
+            cp "$target/userdata/userdata-root.json" "$staging/"
+            zstd -T0 -3 -c "$target/userdata/userdata-root.img" |
+              age -R "$recipient" -o artifacts/userdata-root.img.zst.age
           fi
+          tar -C "$staging" -cf - . | age -R "$recipient" -o artifacts/install.tar.age
       - uses: actions/upload-artifact@v4
         with:
-          name: sheng-macos-27
+          name: sheng-macos-27-encrypted
           path: artifacts/
           compression-level: 0
           retention-days: 1
@@ -215,7 +244,7 @@ jobs:
         if: always() && steps.build-images.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          key: sheng-macos27-build-v1-${{ runner.os }}-${{ github.run_id }}
+          key: sheng-macos27-build-512gb-front-v1-${{ runner.os }}-${{ github.run_id }}
           path: |
             UniXNU/out/feeds
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
@@ -223,7 +252,6 @@ jobs:
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr
             device/drivers/Ath12kWifi/deps
             device/.cache/firmware
       - name: Save kernel compile records
