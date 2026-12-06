@@ -172,11 +172,39 @@ jobs:
               'platform_seed': seed, 'username': 'unixnu', 'password': password
           }) + '\n')
           PY
+      - name: Configure the sheng macOS profile
+        working-directory: UniXNU
+        run: ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
+      - name: Fetch UniXNU build dependencies
+        working-directory: UniXNU
+        run: ./unixnu fetch --os macos-27
+      - name: Fetch locked FreeBSD Wi-Fi sources
+        working-directory: device/drivers/Ath12kWifi
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, tempfile
+          from pathlib import Path
+
+          source = json.loads(Path('tools/source-lock.json').read_text())['freebsd']
+          directory = Path('deps/freebsd')
+          if not directory.exists():
+              directory.parent.mkdir(exist_ok=True)
+              with tempfile.TemporaryDirectory(dir=directory.parent) as temporary:
+                  checkout = Path(temporary) / 'checkout'
+                  subprocess.run(['git', 'init', '-q', str(checkout)], check=True)
+                  def git(*args):
+                      subprocess.run(['git', '-C', str(checkout), *args], check=True)
+                  git('remote', 'add', 'origin', source['url'])
+                  git('config', 'remote.origin.promisor', 'true')
+                  git('config', 'remote.origin.partialclonefilter', 'blob:none')
+                  git('sparse-checkout', 'set', '--cone', '--skip-checks', *source['paths'])
+                  git('fetch', '--depth=1', '--filter=blob:none', 'origin', source['commit'])
+                  git('checkout', '--detach', 'FETCH_HEAD')
+                  checkout.rename(directory)
+          PY
       - name: Prepare installation
         working-directory: UniXNU
         run: |
-          ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
-          ./unixnu fetch --os macos-27
           if [ "$BUILD_ROOT_STORAGE" = true ]; then
             python3 ../device/scripts/prepare-macos-install.py
           else
