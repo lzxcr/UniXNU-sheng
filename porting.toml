@@ -22,7 +22,7 @@ next_action = ["Compare the effective status output whenever a profile, source o
 [[area.evidence]]
 kind = "source"
 reference = ".github/workflows/macos-lab.yml"
-result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the recipient in .github/workflows/macos-lab-recipient.txt before uploading."
+result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the configured recipient before uploading. A push can start the image job only on the 512 GB build branch of the configured fork and with the [build-macos] commit marker."
 
 [[area.evidence]]
 kind = "source"
