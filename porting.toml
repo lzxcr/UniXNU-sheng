@@ -788,6 +788,11 @@ next_action = ["Run a sustained transfer and an app installation.", "Test the re
 [[area.evidence]]
 kind = "source"
 reference = "board.toml"
+result = "The macOS payload's panic-screen setting only controls its text overlay; the USB driver selection and usb=1 boot argument are independent."
+
+[[area.evidence]]
+kind = "source"
+reference = "board.toml"
 result = "The macOS 512 GB profile keeps usb=1 in the existing XNU boot arguments. The generated boot.img is packaged separately for Xiaomi ABL over USB Fastboot."
 
 [[area.evidence]]
@@ -1045,6 +1050,11 @@ findings = ["The selected --icon-path capture requests the chosen IconServices t
 completion = ["Kernel and prelink succeed, payload contains all declared inputs, and the boot image matches the bootloader format and size limit."]
 limits = ["Device logging confirms the reference/import repair passed corecrypto initialization and reached the native legacy-display constructor. The next failure exposed unrelocated absolute adapter branches. Hardware verifies the branch repair and vnode descriptor repair through OS/SystemCryptex mounting. The final collection still reports two unresolved data references and 24 trap references; later boot validation must be recorded separately.", "Image output depends on the selected ABI audits, firmware and volume policy inputs."]
 next_action = ["Attach artifact paths and exact source revisions to the next image build record."]
+
+[[area.evidence]]
+kind = "source"
+reference = "board.toml"
+result = "The macOS 27.3 payload skips the optional binary panic screen because the compiled overlay exceeds the available kernel text padding by 15 bytes."
 
 [[area.evidence]]
 kind = "source"
