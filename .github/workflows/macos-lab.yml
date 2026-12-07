@@ -213,7 +213,14 @@ jobs:
       - name: Build images
         id: build-images
         working-directory: device
-        run: scripts/package.sh --os macos-27 --uefi ../uefi-sheng
+        env:
+          # LLVM can outline indirect calls into register-branch thunks that the PAC audit cannot classify.
+          CARGO_TARGET_ARM64E_APPLE_DARWIN_RUSTFLAGS: -Cllvm-args=-enable-machine-outliner=never
+        run: |
+          # The bridge's archive reuse checks its sources but does not fingerprint Cargo flags.
+          bridge=../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge/macos27
+          rm -f "$bridge/libadreno_metal_bridge.a" "$bridge/libadreno_metal_bridge.a.json"
+          scripts/package.sh --os macos-27 --uefi ../uefi-sheng
       - name: Publish shader inventory
         if: always()
         uses: actions/upload-artifact@v4
