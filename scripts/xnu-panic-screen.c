@@ -51,7 +51,8 @@ __attribute__((noreturn)) static void park (void)
   }
 }
 
-static void put (struct ctx *g, u8 c)
+/* Callers pass a byte widened to the register width used by AArch64. */
+static void put (struct ctx *g, u32 c)
 {
   const u32 cell = 6 * SCALE, line = 14 * SCALE;
   u32 row, col, dy, dx;
@@ -81,9 +82,12 @@ static void put (struct ctx *g, u8 c)
     return;
   }
   u64 glyph = gFont[c - 32];
-  u32 top = (u32)(glyph >> 32), bottom = (u32)glyph;
-  for (row = 0; row < 12; row++) {
-    u32 data = (row < 6) ? (top >> (row * 5)) : (bottom >> ((row - 6) * 5));
+  /* The font stores six 5-bit rows in each 32-bit half. Discard the padding
+   * between halves so the loop can shift through all twelve rows. */
+  const u64 half_mask = (1UL << 30) - 1;
+  u64 rows = ((glyph & half_mask) << 30) | ((glyph >> 32) & half_mask);
+  for (row = 0; row < 12; row++, rows >>= 5) {
+    u32 data = (u32)rows;
     for (col = 0; col < 5; col++) {
       if ((data >> col) & 1) {
         for (dy = 0; dy < SCALE; dy++) {
@@ -126,6 +130,13 @@ static int readable (const char *s, const u64 *args)
   if (a < 0xffff000000000000UL) return 0;
   __asm__ volatile ("at s1e1r, %1; isb; mrs %0, par_el1" : "=r" (par) : "r" (a) : "memory");
   return !(par & 1) && ((par >> 60) != 0);
+}
+
+static void text (struct ctx *g, const char *s)
+{
+  while (*s) {
+    put (g, (u8)*s++);
+  }
 }
 
 static void format (struct ctx *g, const char *fmt, const u64 *args)
@@ -196,25 +207,16 @@ static void format (struct ctx *g, const char *fmt, const u64 *args)
     } else if (c == 'u' || c == 'd') {
       number (g, longs ? v : (v & 0xFFFFFFFFu), 10, width, zero);
     } else if (c == 'p') {
-      put (g, '0');
-      put (g, 'x');
+      text (g, "0x");
       number (g, v, 16, width, zero);
     }
-  }
-}
-
-static void text (struct ctx *g, const char *s)
-{
-  while (*s) {
-    put (g, (u8)*s++);
   }
 }
 
 static void hex (struct ctx *g, const char *label, u64 v)
 {
   text (g, label);
-  put (g, '0');
-  put (g, 'x');
+  text (g, "0x");
   number (g, v, 16, 16, 1);
 }
 

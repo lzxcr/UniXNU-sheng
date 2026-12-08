@@ -1,0 +1,235 @@
+--- a/scripts/rust-pac-rewrite.py
++++ b/scripts/rust-pac-rewrite.py
+@@ -15,6 +15,7 @@
+         are LEFT UNTOUCHED (unsigned PC-relative local targets; preserves live x16).
+       * Verified inter-procedural tail-call branches (epilogue, 64-bit pointer load / bl-result, or leaf
+         function-pointer argument x0..x7) are rewritten to `b _nmb_pac_call_xN`.
++      * LLVM outlined call thunks reached by direct BL instructions can tail-call through live-in registers.
+       * Any unclassified `br Xn` or any `blr/br x30` FAILS CLOSED so silent miscompilation cannot ship.
+ """
+ from __future__ import annotations
+@@ -390,11 +391,10 @@
+     pc: int,
+     reg: int,
+     sym_start: int,
+-    sym_name: str,
+     vmaddr: int,
+     fileoff: int,
+     max_lookback: int = 32,
+-) -> str | None:
++) -> tuple[str | None, int | None]:
+     """Verify `br X[reg]` is an inter-procedural tail call. Returns reason string or None."""
+     # T1: Epilogue right before br Xn (in same basic block)
+     cur = pc - 4
+@@ -404,7 +404,7 @@
+         if is_ctrl_barrier(w):
+             break
+         if is_epilogue_insn(w):
+-            return 'epilogue'
++            return 'epilogue', None
+         cur -= 4
+         steps += 1
+ 
+@@ -413,20 +413,22 @@
+     tracked = reg
+     cur = pc - 4
+     steps = 0
++    straight_line = True
+     while cur >= sym_start and steps < max_lookback:
+         w = read_word(data, cur, vmaddr, fileoff)
+         if (w & 0xFC000000) == 0x94000000:  # BL
+             if tracked == 0:
+-                return 'bl_ret_x0'
++                return 'bl_ret_x0', None
+             break
+         if (w & 0x7E000000) == 0x34000000:  # CBZ/CBNZ null-check
++            straight_line = False
+             cur -= 4
+             steps += 1
+             continue
+         if is_ctrl_barrier(w):
+             break
+         if is_64bit_ptr_load(w, tracked):
+-            return 'ptr_load'
++            return 'ptr_load', None
+         mv = decode_mov_reg(w)
+         if mv is not None and mv[0] == tracked:
+             tracked = mv[1]
+@@ -434,18 +436,63 @@
+             steps += 1
+             continue
+         if not is_definitely_non_writing(w, tracked):
+-            return None
++            return None, None
+         cur -= 4
+         steps += 1
+ 
+     if cur < sym_start:
+-        if 0 <= tracked <= 7:
+-            return 'leaf_arg'
+-        if 'OUTLINED_FUNCTION_' in sym_name and 0 <= tracked <= 17:
+-            return 'outlined_tail_call'
++        # The tracked register reaches the beginning of the symbol unmodified.
++        return ('leaf_arg' if 0 <= tracked <= 7 else None), (tracked if straight_line else None)
++    return None, None
++
++
++def direct_branch_target(word: int, pc: int) -> int | None:
++    if (word & 0x7C000000) == 0x14000000:  # B / BL
++        return pc + (_sxt(word & 0x3FFFFFF, 26) << 2)
++    if (word & 0xFF000000) == 0x54000000 or (word & 0x7E000000) == 0x34000000:  # B.cond / CBZ / CBNZ
++        return pc + (_sxt((word >> 5) & 0x7FFFF, 19) << 2)
++    if (word & 0x7E000000) == 0x36000000:  # TBZ / TBNZ
++        return pc + (_sxt((word >> 5) & 0x3FFF, 14) << 2)
+     return None
+ 
+ 
++def find_outlined_call_thunks(data, rust_symbols, text_lo, text_hi, vmaddr, fileoff, dice) -> set[int]:
++    """Find terminal BR thunks that LLVM's AArch64 outliner enters with BL.
++
++    Its thunk mode lowers a final BLR to a tail call while retaining BL at the
++    callsites. The outliner rejects MBB/jump-table operands and terminators
++    with CFG successors. Check the generated symbol, terminal branch, and
++    linked callsites before relying on those compiler guarantees.
++    """
++    by_pc = {}
++    by_object = {}
++    for start, size, index, name in rust_symbols:
++        end = start + size
++        by_object.setdefault(index, []).append((start, min(end, text_hi)))
++        if (size % 4 or end > text_hi or not re.fullmatch(r'_OUTLINED_FUNCTION_\d+(?:_\d+)?', name)
++                or (read_word(data, end - 4, vmaddr, fileoff) & 0xFFFFFC1F) != 0xD61F0000):
++            continue
++        if any(max(start, lo) < min(end, hi) for lo, hi in dice):
++            continue
++        by_pc.update((pc, (start, index)) for pc in range(start, end, 4))
++
++    if not by_pc:
++        return set()
++    called, ambiguous = set(), set()
++    for pc in range(text_lo, text_hi - 3, 4):
++        word = read_word(data, pc, vmaddr, fileoff)
++        target = direct_branch_target(word, pc)
++        if target not in by_pc or _pc_in_ranges(pc, dice):
++            continue
++        start, index = by_pc[target]
++        if (target == start and (word & 0xFC000000) == 0x94000000
++                and any(lo <= pc < hi for lo, hi in by_object[index])):
++            called.add(start)
++        else:
++            ambiguous.add(start)
++    return called - ambiguous
++
++
+ def rewrite_image_bytes(
+     data: bytearray,
+     symbols: list[tuple[int, int, int, str]],
+@@ -469,7 +516,9 @@
+     counts = {'blr': 0, 'br': 0, 'jump_table': 0}
+     seen_pcs: set[int] = set()
+ 
+-    for address, size, index, name in iter_rust_code_symbols(symbols, rust_files, text_lo, text_hi):
++    rust_symbols = iter_rust_code_symbols(symbols, rust_files, text_lo, text_hi)
++    outlined_thunks = find_outlined_call_thunks(data, rust_symbols, text_lo, text_hi, vmaddr, fileoff, dice)
++    for address, size, index, name in rust_symbols:
+         sym_end = min(address + size, text_hi)
+         for pc in range(address, sym_end, 4):
+             if pc in seen_pcs or _pc_in_ranges(pc, dice):
+@@ -494,10 +543,15 @@
+                     raise RuntimeError(
+                         f'FAIL-CLOSED: unverified jump-table-like add+br x{reg} at {pc:#x} in {name}'
+                     )
+-                tc_reason = verify_tail_call_br(data, pc, reg, address, name, vmaddr, fileoff)
+-                if tc_reason is None:
++                tc_reason, live_in = verify_tail_call_br(data, pc, reg, address, vmaddr, fileoff)
++                outlined_tail = (address in outlined_thunks and pc == sym_end - 4
++                                 and live_in is not None and live_in not in (18, 30, 31))
++                if tc_reason is None and not outlined_tail:
++                    words = ' '.join(f'{read_word(data, p, vmaddr, fileoff):08x}'
++                                     for p in range(max(address, pc - 28), pc + 4, 4))
+                     raise RuntimeError(
+-                        f'FAIL-CLOSED: unclassified br x{reg} at {pc:#x} in {name} [{address:#x}..{sym_end:#x})'
++                        f'FAIL-CLOSED: unclassified br x{reg} at {pc:#x} in {name} [{address:#x}..{sym_end:#x}); '
++                        f'instruction words: {words}'
+                     )
+ 
+             target = tramp[reg]
+--- a/scripts/test-rust-pac-rewrite.py
++++ b/scripts/test-rust-pac-rewrite.py
+@@ -120,13 +120,12 @@
+ c = mod.rewrite_image_bytes(buf, syms, {1}, 0x1000, 0x3000, 0, 0, secs)
+ assert c == {'blr': 0, 'br': 0, 'jump_table': 1}, c
+ 
+-# 4. Tail calls: ptr_load, epilogue, bl_ret_x0, leaf_arg, outlined_tail_call + blr
++# 4. Tail calls: ptr_load, epilogue, bl_ret_x0, leaf_arg
+ for label, tc_insns, sname in [
+     ('ptr_load', [enc_ldr_x_uimm(8, 0, 0), enc_br(8)], '_tc_ldr'),
+     ('epilogue', [enc_add_sp(0x40), enc_br(3)], '_tc_epi'),
+     ('bl_ret', [enc_bl(base, base + 0x100), enc_mov_x(1, 0), enc_br(1)], '_tc_bl'),
+     ('leaf_arg', [enc_br(0)], '_tc_leaf'),
+-    ('outlined', [enc_mov_x(0, 21), enc_br(8)], '_OUTLINED_FUNCTION_1'),
+ ]:
+     buf, syms, secs = make_env(tc_insns, sym_name=sname)
+     c = mod.rewrite_image_bytes(buf, syms, {1}, 0x1000, 0x3000, 0, 0, secs)
+@@ -134,6 +133,55 @@
+     a = mod.audit_no_rewritten_jump_tables(buf, syms, {1}, 0x1000, 0x3000, 0, 0, secs)
+     assert a == {'preserved_jt': 0, 'rewritten_br': 1, 'rewritten_blr': 0}, (label, a)
+ 
++# LLVM 22.1.8 arm64e Rust callback fixture:
++#   add x21, x0, x20; add x0, x19, #2; br x23.
++# The original callers branch to its entry with BL and keep using the signed x23.
++thunk = 0x1100
++thunk_words = [0x8B140015, 0x91000A60, enc_br(23)]
++
++
++def make_outlined_env(
++    name='_OUTLINED_FUNCTION_37',
++    body=thunk_words,
++    incoming=None,
++    caller_index=1,
++):
++    if incoming is None:
++        incoming = [enc_bl(base, thunk), enc_bl(base + 4, thunk)]
++    buf, syms, secs = make_env(body, sym_name=name, sym_base=thunk)
++    for offset, word in enumerate(incoming):
++        struct.pack_into('<I', buf, base + offset * 4, word)
++    syms.append((base, len(incoming) * 4, caller_index, '_callbacks'))
++    return buf, syms, secs
++
++
++buf, syms, secs = make_outlined_env()
++c = mod.rewrite_image_bytes(buf, syms, {1}, base, 0x3000, 0, 0, secs)
++assert c == {'blr': 0, 'br': 1, 'jump_table': 0}, c
++target = 0x2000 + 4 * 23
++assert mod.direct_branch_target(struct.unpack_from('<I', buf, thunk + 8)[0], thunk + 8) == target
++assert mod.audit_no_rewritten_jump_tables(buf, syms, {1}, base, 0x3000, 0, 0, secs) == {
++    'preserved_jt': 0, 'rewritten_br': 1, 'rewritten_blr': 0,
++}
++
++for label, options in [
++    ('wrong_name', {'name': '_other_OUTLINED_FUNCTION_37'}),
++    ('no_caller', {'incoming': []}),
++    ('different_object', {'caller_index': 3}),
++    ('nonterminal_br', {'body': [*thunk_words, enc_nop()]}),
++    ('mid_thunk_ingress', {'incoming': [enc_bl(base, thunk), enc_bl(base + 4, thunk + 4)]}),
++    ('direct_jump_ingress', {'incoming': [enc_bl(base, thunk), enc_bl(base + 4, thunk) & ~0x80000000]}),
++    ('conditional_ingress', {'incoming': [enc_bl(base, thunk), 0x54000000 | (((thunk - base - 4) >> 2) << 5)]}),
++    ('computed_target', {'body': [enc_adr(23, thunk, thunk + 4), enc_br(23)]}),
++    ('cbz_bypasses_target_definition', {'body': [0xB4000040, enc_mov_x(23, 22), enc_br(23)]}),
++]:
++    buf, syms, secs = make_outlined_env(**options)
++    try:
++        mod.rewrite_image_bytes(buf, syms, {1, 3}, base, 0x3000, 0, 0, secs)
++        raise AssertionError(f'Expected fail-closed error for {label}')
++    except RuntimeError as exc:
++        assert 'FAIL-CLOSED: unclassified br x23' in str(exc), (label, exc)
++
+ # 5. Fail-closed negatives
+ for label, bad_insns in [
+     ('blr_x30', [enc_blr(30)]),
+@@ -209,4 +257,4 @@
+ a = mod.audit_no_rewritten_jump_tables(buf_dice, syms_dice, {1}, 0x1000, 0x3000, 0, 0, secs_dice, data_in_code=[(base + 4, base + 8)])
+ assert c == {'blr': 0, 'br': 0, 'jump_table': 0} and a == {'preserved_jt': 0, 'rewritten_br': 0, 'rewritten_blr': 0}
+ 
+-print('PASS: all rust-pac-rewrite.py unit tests (ldrb/ldrh/ldrsw JT, 5 tail-call classes, PAC hint guard, adrp-between-adr-ldrh, broken-JT fail-closed, lJTI/LC_DATA_IN_CODE audit parity)')
++print('PASS: all rust-pac-rewrite.py unit tests (jump tables, tail calls, outlined callbacks, fail-closed negatives, audit parity)')

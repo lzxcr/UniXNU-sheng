@@ -24,12 +24,12 @@ kind = "host"
 reference = "https://github.com/lzxcr/UniXNU-sheng/actions/runs/47805125496"
 command = "scripts/package.sh --os macos-27 --uefi ../uefi-sheng"
 revision = "4e37f6b0a9da4c1204276d3bf7452733719af41d"
-result = "The arm64e Metal plugin passed the PAC audit and XNU prelinked with zero unresolved references or stubs. Payload generation stopped because the optional binary panic overlay needed 0xa4f bytes in a 0xa40-byte text gap. The board disables that overlay for macOS 27.3."
+result = "The arm64e Metal plugin passed the PAC audit and XNU prelinked with zero unresolved references or stubs. Payload generation stopped because the optional binary panic overlay needed 0xa4f bytes in a 0xa40-byte text gap. The subsequent build temporarily disabled that overlay."
 
 [[area.evidence]]
 kind = "source"
 reference = ".github/workflows/macos-lab.yml"
-result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the configured recipient before uploading. A push can start the image job only on the 512 GB build branch of the configured fork and with the [build-macos] commit marker. The workflow reports configuration, dependency fetching and install preparation as separate steps. A clean Wi-Fi dependency checkout fetches the locked FreeBSD revision directly. The macOS arm64e Rust build disables LLVM machine outlining and discards any restored bridge archive so Cargo applies the target flag before the linked plugin goes through the PAC audit."
+result = "The fork build pins UniXNU core, generates first-install credentials if repository secrets are absent, and encrypts boot, Data and root outputs to the configured recipient before uploading. A push can start the image job only on the 512 GB build branch of the configured fork and with the [build-macos] commit marker. The workflow reports configuration, dependency fetching and install preparation as separate steps. A clean Wi-Fi dependency checkout fetches the locked FreeBSD revision directly. The macOS workflow applies the outlined tail-call classifier and PAC trampoline patches to its pinned core and AdrenoMetal checkouts. It recompiles the bridge with LLVM's default code generation and audits the linked plugin."
 
 [[area.evidence]]
 kind = "source"
@@ -788,7 +788,7 @@ next_action = ["Run a sustained transfer and an app installation.", "Test the re
 [[area.evidence]]
 kind = "source"
 reference = "board.toml"
-result = "The macOS payload's panic-screen setting only controls its text overlay; the USB driver selection and usb=1 boot argument are independent."
+result = "The macOS payload includes the compact panic screen alongside the existing USB driver and usb=1 boot argument."
 
 [[area.evidence]]
 kind = "source"
@@ -1054,7 +1054,7 @@ next_action = ["Attach artifact paths and exact source revisions to the next ima
 [[area.evidence]]
 kind = "source"
 reference = "board.toml"
-result = "The macOS 27.3 payload skips the optional binary panic screen because the compiled overlay exceeds the available kernel text padding by 15 bytes."
+result = "The macOS 27.3 payload includes the panic screen. Its smaller renderer fits the existing text padding, subject to the build-time size check."
 
 [[area.evidence]]
 kind = "source"
@@ -1288,6 +1288,11 @@ findings = ["prepare-macos-install.py resolves UniXNU through board.toml and use
 completion = ["Each claimed milestone has a reproducible command, a matching source/image revision and an accessible result."]
 limits = ["Source references in this record describe implemented behavior. Host and device status require their respective evidence entries."]
 next_action = ["Add captured host or device evidence when repeating a checkpoint on a known image."]
+
+[[area.evidence]]
+kind = "source"
+reference = "scripts/xnu-panic-screen.c"
+result = "The panic renderer packs the existing glyph rows into a shift register and shares hexadecimal prefix rendering. The two panic entry points, formatted text, framebuffer output and persistent log flush use the existing interfaces."
 
 [[area.evidence]]
 kind = "source"

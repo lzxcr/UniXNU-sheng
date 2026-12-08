@@ -63,6 +63,20 @@ jobs:
           ref: ${{ inputs.core_ref || 'f383c9fad229bee0e9b2161fd05c6eaf78bc858e' }}
           path: UniXNU
           submodules: recursive
+      - name: Apply the arm64e Metal bridge fixes
+        shell: bash
+        run: |
+          patches="$GITHUB_WORKSPACE/device/.github/patches"
+          apply_patch() {
+            local checkout="$1" patch="$2"
+            if git -C "$checkout" apply --reverse --check "$patch" 2>/dev/null; then
+              return
+            fi
+            git -C "$checkout" apply "$patch"
+          }
+          apply_patch UniXNU "$patches/rust-pac-outlined-thunk.patch"
+          apply_patch UniXNU/drivers/AdrenoMetal "$patches/rust-pac-preserve-registers.patch"
+          python3 UniXNU/scripts/test-rust-pac-rewrite.py
       - name: Check out firmware sources
         uses: actions/checkout@v4
         with:
@@ -83,7 +97,6 @@ jobs:
             UniXNU/out/feeds
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/mesa-work
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
             device/drivers/Ath12kWifi/deps
@@ -213,14 +226,13 @@ jobs:
       - name: Build images
         id: build-images
         working-directory: device
-        env:
-          # LLVM can outline indirect calls into register-branch thunks that the PAC audit cannot classify.
-          CARGO_TARGET_ARM64E_APPLE_DARWIN_RUSTFLAGS: -Cllvm-args=-enable-machine-outliner=never
         run: |
-          # The bridge's archive reuse checks its sources but does not fingerprint Cargo flags.
-          bridge=../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge/macos27
-          rm -f "$bridge/libadreno_metal_bridge.a" "$bridge/libadreno_metal_bridge.a.json"
           scripts/package.sh --os macos-27 --uefi ../uefi-sheng
+          logs=../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/logs
+          {
+            grep -E '^PASS: Rust indirect branches routed through PAC trampolines' "$logs/runtime.log"
+            grep -E '^patched kernel\.macho:.*panic screen' "$logs/payload-patch.log"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Publish shader inventory
         if: always()
         uses: actions/upload-artifact@v4
@@ -288,7 +300,6 @@ jobs:
             UniXNU/out/feeds
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/mesa-work
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
             device/drivers/Ath12kWifi/deps
